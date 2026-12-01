@@ -1,5 +1,17 @@
 [
   {
+    "id": "2026-12-01-yellow-toad",
+    "date": "2026-12-01",
+    "by": {
+      "kind": "player",
+      "name": "Yellow Toad"
+    },
+    "team": "wild-woods-1-uppers",
+    "image": "assets/posts/2026-12-01-yellow-toad-mx4xqpu2.png",
+    "width": 1200,
+    "height": 852
+  },
+  {
     "id": "2026-11-24-typh",
     "date": "2026-11-24",
     "by": {
