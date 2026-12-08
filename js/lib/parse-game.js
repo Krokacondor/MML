@@ -236,6 +236,14 @@ export function parseGame(sheets) {
   if (end > 0 && home.score > away.score && home.line[end] === 0 && outsOn('a') === 3 * end) {
     home.line = [...home.line.slice(0, end), 'X'];
   }
+  // It also misses the last out of a game the team batting last loses: that team
+  // batted every inning, so its opponent's pitchers got 3 outs an inning. The out
+  // goes to the pitcher who finished the game, the last one listed.
+  const closer = pitching.filter((r) => r.t === 'a').pop();
+  if (closer && end > 0 && home.score < away.score && home.line[end] !== 'X' && outsOn('a') === 3 * home.line.length - 1) {
+    closer.outs = (closer.outs || 0) + 1;
+    warnings.push(`The game's last out was missing, so it was given to ${closer.p}, who finished the game.`);
+  }
 
   if (pitching.length) {
     for (const [t, side, opp] of [['a', away, home], ['h', home, away]]) {

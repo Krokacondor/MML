@@ -66,8 +66,9 @@ export const RATES = {
 // ---- Formatting -----------------------------------------------------------
 
 export const fmtInt = (v) => (v == null ? '-' : String(v));
-export const fmtAvg = (v) => (v == null ? '-' : !isFinite(v) ? 'INF' : v.toFixed(3).replace(/^0\./, '.'));
-export const fmt2 = (v) => (v == null ? '-' : !isFinite(v) ? 'INF' : v.toFixed(2));
+// A rate over no outs at all (runs allowed without getting anyone out) is infinite.
+export const fmtAvg = (v) => (v == null ? '-' : !isFinite(v) ? '∞' : v.toFixed(3).replace(/^0\./, '.'));
+export const fmt2 = (v) => (v == null ? '-' : !isFinite(v) ? '∞' : v.toFixed(2));
 export const fmtIP = (outs) => `${Math.floor(z(outs) / 3)}.${z(outs) % 3}`;
 
 // ---- Display columns ------------------------------------------------------
