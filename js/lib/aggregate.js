@@ -10,6 +10,7 @@
 
 import { slug } from './html.js';
 import { BAT_KEYS, PIT_KEYS } from './statdefs.js';
+import { playoffBracket } from './playoffs.js';
 
 const addInto = (into, row, keys) => {
   for (const k of keys) if (row?.[k]) into[k] = (into[k] || 0) + row[k];
@@ -251,6 +252,10 @@ export function buildLeague({ league, teams = [], players = {}, articles = [], a
       reg: buildStats(played.filter((g) => g.type !== 'playoffs'), { totals: file.totals, tracked: file.tracked, canon }),
       post: buildStats(played.filter((g) => g.type === 'playoffs'), { canon }),
     };
+    // A season with "playoffs" seeds gets its bracket. Each saved playoff game
+    // learns its place in it (slot, series) and which games decide its teams.
+    season.bracket = playoffBracket({ ...file, id: meta.id, games }, { conferences: league.conferences || [], season: meta.id });
+    if (season.bracket) for (const g of games) if (season.bracket.info.has(g.id)) Object.assign(g, season.bracket.info.get(g.id));
     model.seasons.push(season);
 
     for (const part of ['reg', 'post']) {

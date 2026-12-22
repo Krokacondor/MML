@@ -14,8 +14,8 @@
 .dbar b { font: 400 24px/1 var(--display); text-transform: uppercase; color: var(--sun); }
 .dbar span { flex: 1; min-width: 180px; }
 .dbar button { padding: 6px 10px 5px; cursor: pointer; font: 700 15px/1 var(--cond); letter-spacing: 1px; text-transform: uppercase; background: transparent; color: var(--chalk); border: 2px solid var(--chalk); }
-.dtabs { display: flex; gap: 4px; margin: 14px 0 0; padding: 0 6px; overflow-x: auto; scrollbar-width: none; border-bottom: var(--edge); }
-.dtabs button { flex: none; padding: 10px 14px 8px; cursor: pointer; font: 700 17px/1 var(--cond); letter-spacing: 1px; text-transform: uppercase; background: var(--paper-lo); border: var(--edge); border-bottom: 0; }
+.dtabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 14px 0 0; padding: 0 6px; border-bottom: var(--edge); }
+.dtabs button { flex: none; padding: 10px 8px 8px; cursor: pointer; font: 700 17px/1 var(--cond); letter-spacing: .5px; text-transform: uppercase; background: var(--paper-lo); border: var(--edge); border-bottom: 0; }
 .dtabs button.is-on { background: var(--ink); color: var(--sun); }
 .dpage { padding-top: 24px; }
 

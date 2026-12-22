@@ -6,11 +6,12 @@ import { COLSETS, RATES, fmtAvg, colsFor, viewsFor } from '../lib/statdefs.js';
 import { teamsIn, scheduleProgress } from '../lib/aggregate.js';
 import { excerpt } from '../lib/markdown.js';
 import { gmsOf } from '../lib/league-ops.js';
+import { rankRows, coverIds } from '../lib/playoffs.js';
 
 // A team's GMs, one name per line with their first letters lined up.
 export const gmStack = (team, cls = '', show = (g) => g) =>
   html`<b class="gmstack ${cls}">${gmsOf(team).map((g) => html`<span>${show(g)}</span>`)}</b>`;
-import { spoil, eye } from './spoilers.js';
+import { spoil, eye, seat, gated } from './spoilers.js';
 
 export const fmtDate = (iso, opts = { month: 'short', day: 'numeric', year: 'numeric' }) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
@@ -44,6 +45,24 @@ export function teamVars(team) {
 
 export const pennant = (team) =>
   html`<span class="pennant" style="${teamVars(team)}" title="${team.name}">${team.abbr || team.name.slice(0, 3).toUpperCase()}</span>`;
+
+// A playoff spot whose team isn't known yet (or is still covered).
+export const TBD = { id: '', name: 'To be decided', abbr: '?', colors: ['#8a8f9c', '#fffcf1'], tbd: true };
+export const maskPennant = (label) => html`<span class="pennant pennant--mask" title="${label}">?</span>`;
+export const teamOrTbd = (model, id) => (id ? model.team(id) : TBD);
+
+// A team's ribbon and name in a playoff game, covered by its mask until the
+// games that decide it are uncovered. side: 'away' or 'home'.
+export function playoffTeam(model, game, side, name = (team) => team.name) {
+  const team = teamOrTbd(model, game[side].team);
+  const mask = game.mask?.[side] || 'To be decided';
+  const real = team.tbd ? html`${maskPennant(mask)}<span class="score__name">${mask}</span>` : html`${pennant(team)}<span class="score__name">${name(team)}</span>`;
+  return seat(game.gate?.[side], real, html`${maskPennant(mask)}<span class="score__name">${mask}</span>`);
+}
+
+// Where a game's page is. Bracket games all use their bracket spot
+// ("s3-mk-cc-2"), played or not, so a link gives nothing away.
+export const gameHref = (game) => `#/game/${game.slotId || game.id}`;
 
 // ---- Mugshots -------------------------------------------------------------
 // A mugshot is assets/mugshots/<player-slug>.png. Game characters use the
@@ -122,13 +141,14 @@ export const teamCell = (team) => html`<a class="tcell" href="#/team/${team.id}"
 
 // ---- Scoreboard -----------------------------------------------------------
 
-// A side's runs, or X for a playoff slot the series never needed.
-export const runs = (side) => side.score ?? 'X';
+// A side's runs, or X for a playoff slot the series never needed (a dash for one still to come).
+export const runs = (side, game) => side.score ?? (game?.upcoming ? '-' : 'X');
 
 // "Final" while a game is hidden. An unneeded slot says "Not played" only once
 // uncovered, so a hidden slot looks exactly like a real game.
 export const finalWord = (game) =>
-  game.notPlayed ? html`<i class="only-hidden">Final</i><i class="only-shown">Not played</i>` : 'Final';
+  game.upcoming ? html`<i class="only-hidden">Final</i><i class="only-shown">Upcoming</i>`
+    : game.notPlayed ? html`<i class="only-hidden">Final</i><i class="only-shown">Not played</i>` : 'Final';
 
 export function lineScore(game, model) {
   const innings = Math.max(game.away.line?.length || 0, game.home.line?.length || 0);
@@ -139,15 +159,17 @@ export function lineScore(game, model) {
     return rows.length ? rows.reduce((n, r) => n + (r.h || 0), 0) : (t === 'a' ? game.away : game.home).h ?? '';
   };
   // No H column at all when neither team's hits are known.
-  const showHits = hits('a') !== '' || hits('h') !== '';
+  // (Bracket games always have one, so a covered game looks the same played or not.)
+  const showHits = Boolean(game.slotId) || hits('a') !== '' || hits('h') !== '';
   // An inning the league has no record of is kept as null and shown as "?".
   const inning = (line = [], i) => (i < line.length && line[i] == null ? '?' : line[i] ?? '');
   const row = (side, other, t) => {
-    const team = model.team(side.team);
+    const team = teamOrTbd(model, side.team);
+    const key = side === game.away ? 'away' : 'home';
     return html`<tr class="${side.score > other.score ? 'is-win' : ''}">
-      <td class="t"><a href="#/team/${team.id}">${team.name}</a></td>
+      <td class="t">${seat(game.gate?.[key], team.tbd ? game.mask?.[key] || team.name : html`<a href="#/team/${team.id}">${team.name}</a>`, game.mask?.[key] || team.name)}</td>
       ${Array.from({ length: innings }, (_, i) => html`<td class="n inn">${inning(side.line, i)}</td>`)}
-      <td class="n tot">${runs(side)}</td>${showHits ? html`<td class="n tot">${hits(t)}</td>` : ''}
+      <td class="n tot">${runs(side, game)}</td>${showHits ? html`<td class="n tot">${hits(t)}</td>` : ''}
     </tr>`;
   };
   return html`<div class="board"><div class="board__scroll"><table class="ls">
@@ -156,16 +178,16 @@ export function lineScore(game, model) {
   </table></div></div>`;
 }
 
-export function scoreCard(game, model) {
-  const row = (side, other) => {
-    const team = model.team(side.team);
-    return html`<span class="score__row ${side.score > other.score ? 'is-win' : side.score < other.score ? 'is-loss' : ''}">${pennant(team)}<span class="score__name">${team.name}</span><b class="sp">${runs(side)}</b></span>`;
-  };
-  // The scores stay hidden until the card's eye is clicked (see spoilers.js).
-  return html`<div class="score ${spoil(game.id)}" data-spoil="${game.id}"><a class="score__link" href="#/game/${game.id}">
-    <span class="score__meta">${gameWhen({ ...game, round: null }, { weekday: 'short', month: 'short', day: 'numeric' })}${game.type === 'playoffs' ? html` <i>Playoffs</i>` : ''}<em>${finalWord(game)}</em></span>
-    ${row(game.away, game.home)}${row(game.home, game.away)}
-  </a>${eye(game.id)}</div>`;
+// label replaces the date line (the bracket's cards say "Game 2" whether played or not).
+export function scoreCard(game, model, { label } = {}) {
+  const row = (side, other, key) => html`<span class="score__row ${side.score > other.score ? 'is-win' : side.score < other.score ? 'is-loss' : ''}">${playoffTeam(model, game, key)}<b class="sp">${runs(side, game)}</b></span>`;
+  // The scores stay hidden until the card's eye is clicked (see spoilers.js). A
+  // playoff game also waits on the games that decided who plays in it.
+  const ids = coverIds(game);
+  return html`<div class="score ${spoil(ids)}" data-spoil="${ids.join(' ')}"><a class="score__link" href="${gameHref(game)}">
+    <span class="score__meta">${label ?? gameWhen({ ...game, round: null }, { weekday: 'short', month: 'short', day: 'numeric' })}${game.type === 'playoffs' ? html` <i>Playoffs</i>` : ''}<em>${finalWord(game)}</em></span>
+    ${row(game.away, game.home, 'away')}${row(game.home, game.away, 'home')}
+  </a>${eye(ids)}</div>`;
 }
 
 // ---- Standings ------------------------------------------------------------
@@ -186,7 +208,9 @@ export function standingsRows(ctx, teams = teamsIn(ctx.model, ctx.season)) {
     const g = t.w + t.l + t.t;
     return { ...t, g, team, pct: g ? (t.w + t.t / 2) / g : null, diff: t.rs - t.ra, streak: streakOf(t.results) };
   });
-  rows.sort((a, b) => b.w - b.l - (a.w - a.l) || (b.pct ?? 0) - (a.pct ?? 0) || b.diff - a.diff || a.team.name.localeCompare(b.team.name));
+  // Ties go to head-to-head among the tied teams, then run differential.
+  const ranked = rankRows(rows.map((r) => ({ ...r, id: r.team.id })), ctx.season.games, (id) => ctx.model.team(id).name);
+  rows.splice(0, rows.length, ...ranked);
   const top = rows[0];
   for (const r of rows) r.gb = top ? (top.w - r.w + (r.l - top.l)) / 2 : 0;
   return rows;
@@ -314,6 +338,19 @@ export const clip = (a, i = 0) =>
 
 const defaultDir = (c) => (!c || c.asc || c.sort ? 'asc' : 'desc');
 
+// Runs of rows waiting on the same covered games: [{ gate, rows }]. Each run
+// becomes its own tbody, hidden until those games are uncovered.
+export function groupByGate(rows, gateOf = (r) => r.gate) {
+  const out = [];
+  for (const r of rows) {
+    const gate = gateOf(r) || [];
+    const last = out[out.length - 1];
+    if (last && last.gate.join(' ') === gate.join(' ')) last.rows.push(r);
+    else out.push({ gate, rows: [r] });
+  }
+  return out;
+}
+
 export function renderTable(el, spec) {
   const lead = spec.lead || [];
   const byId = new Map([...lead, ...spec.cols].map((c) => [c.id, c]));
@@ -348,11 +385,11 @@ export function renderTable(el, spec) {
         : html`<th class="${cls}">${c.label}</th>`;
     el.innerHTML = html`<div class="tbl"><table class="st">
       <thead><tr>${spec.rank ? html`<th class="rk">#</th>` : ''}${lead.map((c, i) => th(c, i ? 'lead' : 'lead pin'))}${spec.cols.map((c) => th(c, ''))}</tr></thead>
-      <tbody>${rows.map((r, n) => html`<tr class="${r.rowClass || ''}"${r.spoilId ? raw(` data-spoil="${esc(r.spoilId)}"`) : ''}>
+      ${groupByGate(rows.map((r, n) => ({ r, n, gate: r.gate }))).map(({ gate, rows: run }) => gated(gate, run.map(({ r, n }) => html`<tr class="${r.rowClass || ''}"${r.spoilId ? raw(` data-spoil="${esc(r.spoilId)}"`) : ''}>
         ${spec.rank ? html`<td class="rk">${n + 1}</td>` : ''}
         ${lead.map((c, i) => html`<td class="${i ? 'lead' : 'lead pin'} ${on(c)}">${c.cell(r)}</td>`)}
         ${spec.cols.map((c) => html`<td class="${on(c)}">${c.fmt(c.val(r))}</td>`)}
-      </tr>`)}</tbody>
+      </tr>`), 'tbody'))}
       ${spec.foot ? html`<tfoot><tr>
         ${spec.rank ? html`<td class="rk"></td>` : ''}
         <td class="lead pin" colspan="${lead.length}">${spec.foot.label}</td>

@@ -105,22 +105,22 @@ select, input, button, textarea { font: inherit; color: inherit; border-radius: 
 
 .nav { grid-area: nav; display: flex; gap: 6px; padding: 0 8px; overflow-x: auto; scrollbar-width: none; }
 .nav a {
-  flex: none; padding: 12px 20px 11px; transform: skewX(-12deg);
-  font: 700 19px/1 var(--cond); letter-spacing: 1.4px; text-transform: uppercase; text-decoration: none;
+  flex: none; padding: 12px 15px 11px; transform: skewX(-12deg);
+  font: 700 19px/1 var(--cond); letter-spacing: 1.2px; text-transform: uppercase; text-decoration: none;
   border: 2px solid rgba(255, 248, 226, .28); border-bottom: 0;
 }
 .nav a span { display: block; transform: skewX(12deg); }
 .nav a:hover { background: rgba(255, 248, 226, .14); }
 .nav a.is-on { background: var(--red); border-color: var(--red); }
-@media (max-width: 1180px) { .nav a { padding-left: 12px; padding-right: 12px; font-size: 18px; letter-spacing: 1px; } }
+@media (max-width: 1180px) { .nav a { padding-left: 10px; padding-right: 10px; font-size: 18px; letter-spacing: 1px; } }
 
 .ticker { background: var(--grass-dark); color: var(--chalk); border-bottom: var(--edge); }
 .ticker__in { max-width: 1200px; margin: 0 auto; padding: 7px 20px; display: flex; align-items: center; gap: 16px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; font: 700 18px/1 var(--cond); }
 .ticker b { color: var(--sun); font-size: 14px; letter-spacing: 2.5px; text-transform: uppercase; }
 .ticker a { display: flex; gap: 12px; padding-right: 16px; text-decoration: none; border-right: 2px dotted rgba(255, 248, 226, .4); }
-.ticker a span { display: flex; align-items: center; gap: 7px; }
+.ticker a > span { display: flex; align-items: center; gap: 7px; }
 /* winners stand out only once a game is uncovered, so nothing leaks while hidden */
-.ticker a:not(.is-hidden) span:not(.is-win) { opacity: .55; }
+.ticker a:not(.is-hidden) > span:not(.is-win) { opacity: .55; }
 
 /* red herringbone, like the seam of a baseball */
 .stitch {
@@ -775,3 +775,83 @@ a.post__who:hover b { text-decoration: underline; }
 
 /* GM names, one per line, first letters lined up (co-managed teams) */
 b.gmstack { display: inline-grid; justify-items: start; vertical-align: middle; text-align: left; }
+
+/* ---- Playoffs (playoffs.js) ------------------------------------------------ */
+/* A playoff spot covered until the games deciding it are uncovered: the real
+   team and its mask both sit in the markup, and the cover picks one. Neither
+   adds a box of its own, so rows and grids lay out as if it were not there. */
+.seat, .seat__real, .seat__mask { display: contents; }
+.seat.is-hidden > .seat__real, .seat:not(.is-hidden) > .seat__mask { display: none; }
+/* something that only appears once its games are uncovered */
+.gate.is-hidden { display: none; }
+.pennant--mask { text-align: center; color: var(--chalk); background: repeating-linear-gradient(-45deg, var(--ink) 0 4px, #3d5a74 4px 8px); }
+.seat__mask .score__name, .seat__mask .bseries__name, .seat__mask .tcell > span:not(.pennant) { font-style: italic; color: var(--ink-soft); }
+.tcell__seed { font: 600 12px/1 var(--cond); letter-spacing: 1px; text-transform: uppercase; color: var(--ink-soft); }
+
+.panel--bracket { padding-top: 34px; }
+.bracket { display: grid; gap: 14px; max-width: 520px; margin: 0 auto; grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "hl" "lwc" "lcc" "hr" "rwc" "rcc" "hw" "ws" "champ"; }
+.bracket__conf { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; font: 700 18px/1 var(--cond); letter-spacing: 2.5px; text-transform: uppercase; }
+.bracket__conf img { width: 32px; height: 32px; object-fit: contain; }
+.bracket__conf--l { grid-area: hl; }
+.bracket__conf--r { grid-area: hr; }
+.bracket__conf--ws { grid-area: hw; }
+.bracket__lwc { grid-area: lwc; }
+.bracket__lcc { grid-area: lcc; }
+.bracket__ws { grid-area: ws; }
+.bracket__rcc { grid-area: rcc; }
+.bracket__rwc { grid-area: rwc; }
+.bracket__slot { min-width: 0; }
+.bracket__round { margin: 0 0 6px; font: 700 14px/1.1 var(--cond); letter-spacing: 1.6px; text-transform: uppercase; color: var(--red-text); }
+
+.bseries { position: relative; min-width: 0; background: var(--card); border: var(--edge); box-shadow: 4px 4px 0 var(--line); }
+.bseries__head { display: flex; align-items: center; gap: 8px; margin: 0; padding-left: 10px; font: 700 13px/1 var(--cond); letter-spacing: 1.5px; text-transform: uppercase; background: var(--ink); color: var(--chalk); }
+.bseries__head small { margin-right: auto; font: inherit; color: var(--sun); }
+.bseries__head .eye { height: 25px; border-width: 0 0 0 2px; }
+.bseries__row { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 8px; font: 700 17px/1.1 var(--cond); }
+.bseries__row + .bseries__row { border-top: 2px dashed rgba(var(--hair), .22); }
+.bseries__seed { flex: none; display: grid; place-items: center; width: 26px; height: 26px; font: 400 15px/1 var(--display); background: var(--c); color: var(--on); border: 2px solid var(--line); }
+.bseries__seed--mask { color: var(--chalk); background: repeating-linear-gradient(-45deg, var(--ink) 0 4px, #3d5a74 4px 8px); }
+.bseries__name { flex: 1 1 auto; min-width: 0; padding-right: 2px; color: var(--text); text-decoration: none; }
+a.bseries__name:hover { text-decoration: underline; text-decoration-thickness: 2px; }
+.bseries__row b { flex: none; margin-left: auto; padding-left: 4px; font: 400 22px/1 var(--display); }
+/* the series winner, once uncovered */
+.spoil:not(.is-hidden) .bseries__row.is-win { background: var(--row-sort); }
+.spoil:not(.is-hidden) .bseries__row.is-loss { opacity: .45; }
+.bseries--ws { border-width: 4px; box-shadow: var(--drop); }
+.bseries--ws .bseries__head { background: var(--red); }
+
+.champ { grid-area: champ; text-align: center; }
+.champ__label { margin: 4px 0 6px; font: 400 28px/1 var(--script); color: var(--red-text); }
+.champ__team { display: inline-block; min-width: 150px; padding: 10px 16px 9px; font: 400 17px/1.15 var(--display); text-transform: uppercase; text-decoration: none;
+  background: var(--c); color: var(--on); border: var(--edge); box-shadow: 4px 4px 0 var(--line); }
+.champ__team--tbd { font: 700 16px/1 var(--cond); letter-spacing: 1.5px; background: var(--card); color: var(--ink-soft); }
+.champ__team--mask { font: 400 22px/1 var(--display); color: var(--chalk); background: repeating-linear-gradient(-45deg, var(--ink) 0 5px, #3d5a74 5px 10px); }
+
+/* Wide screens: Mushroom on the left, the World Series in the middle, Bowser
+   on the right. Each Wild Card sits a little low, feeding the lower spot of
+   its Conference Championship. */
+@media (min-width: 1000px) {
+  .bracket { max-width: none; column-gap: 26px; row-gap: 12px; align-items: center;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-areas: "hl hl hw hr hr" "lwc lcc ws rcc rwc" ". . champ . ."; }
+  .bracket__conf { margin: 0; }
+  .bracket__conf--r { justify-content: flex-end; }
+  .bracket__conf--ws { justify-content: center; }
+  .bracket__lwc, .bracket__rwc { transform: translateY(36px); }
+  .bracket { column-gap: 22px; }
+  .bracket__round { min-height: 2.2em; display: flex; align-items: flex-end; }
+  .bracket__rcc .bracket__round, .bracket__rwc .bracket__round { justify-content: flex-end; text-align: right; }
+  .bracket__ws .bracket__round { justify-content: center; }
+  /* lines from each box toward the World Series */
+  .bseries--toR::after, .bseries--toL::before {
+    content: ''; position: absolute; top: 50%; width: 19px; border-top: 3px solid var(--line); }
+  .bseries--toR::after { left: 100%; margin-left: 3px; }
+  .bseries--toL::before { right: 100%; margin-right: 3px; }
+  .champ { margin-top: 14px; }
+}
+
+.serieses--po { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+@media (min-width: 1000px) { .serieses--po { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; } }
+.series--po .scores { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.score__meta { min-width: 0; }

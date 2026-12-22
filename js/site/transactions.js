@@ -59,6 +59,11 @@ export function teamByMoves(model, season, name) {
 
 // The World Series result from its games: { winner, runnerUp } team ids, or null.
 export function worldSeries(season) {
+  // A bracket season: its champion, revealed only once every playoff game is uncovered ("gate").
+  if (season.bracket) {
+    const b = season.bracket;
+    return b.champion ? { winner: b.champion, runnerUp: b.runnerUp, gate: b.ids } : null;
+  }
   const games = season.games.filter((g) => g.type === 'playoffs' && /world series/i.test(g.round || '') && !g.notPlayed);
   if (!games.length) return null;
   const wins = new Map();
@@ -86,8 +91,8 @@ export function ringsFor(model, P) {
     const entry = P.seasons.find((x) => x.season === season);
     if (!entry) continue;
     const team = season.rosters.length ? finishOf(model, season, P.name)?.team : entry.reg?.teamId;
-    if (team === ws.winner) rings.push({ season, won: true });
-    else if (team === ws.runnerUp) rings.push({ season, won: false });
+    if (team === ws.winner) rings.push({ season, won: true, gate: ws.gate });
+    else if (team === ws.runnerUp) rings.push({ season, won: false, gate: ws.gate });
   }
   return rings;
 }
@@ -100,8 +105,9 @@ export function teamHonors(model, id) {
       if (a.winners.some((w) => w.gm && w.team === id)) out.push({ label: `${season.name} ${a.title}`, href: `#/awards?season=${season.id}` });
     }
     const ws = worldSeries(season);
-    if (ws?.winner === id) out.push({ label: `${season.name} World Series Champions`, href: `#/games?season=${season.id}` });
-    if (ws?.runnerUp === id) out.push({ label: `${season.name} World Series Runners-Up`, href: `#/games?season=${season.id}` });
+    const href = `#/${season.bracket ? 'playoffs' : 'games'}?season=${season.id}`;
+    if (ws?.winner === id) out.push({ label: `${season.name} World Series Champions`, href, gate: ws.gate });
+    if (ws?.runnerUp === id) out.push({ label: `${season.name} World Series Runners-Up`, href, gate: ws.gate });
   }
   return out;
 }
@@ -133,8 +139,9 @@ export function gmHonors(model, gm) {
     }
     const ws = worldSeries(season);
     const mine = teams.find((t) => t.seasons.includes(season))?.team.id;
-    if (ws && mine === ws.winner) out.push({ label: `${season.name} World Series Champion`, href: `#/games?season=${season.id}` });
-    if (ws && mine === ws.runnerUp) out.push({ label: `${season.name} World Series Runner-Up`, href: `#/games?season=${season.id}` });
+    const href = `#/${season.bracket ? 'playoffs' : 'games'}?season=${season.id}`;
+    if (ws && mine === ws.winner) out.push({ label: `${season.name} World Series Champion`, href, gate: ws.gate });
+    if (ws && mine === ws.runnerUp) out.push({ label: `${season.name} World Series Runner-Up`, href, gate: ws.gate });
   }
   return out;
 }

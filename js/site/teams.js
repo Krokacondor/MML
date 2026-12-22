@@ -3,10 +3,11 @@ import { C } from '../lib/statdefs.js';
 import { positions, pitched, teamsIn, blankLine } from '../lib/aggregate.js';
 import { stadiumLabel, gmsOf } from '../lib/league-ops.js';
 import { seriesGames, seriesLength } from './games.js';
-import { spoil, eye } from './spoilers.js';
+import { spoil, eye, gated } from './spoilers.js';
+import { gateOf } from '../lib/playoffs.js';
 import { draftOf, teamMoves, lineupCard, who, ordinal, freeAgentAtEnd, teamHonors } from './transactions.js';
 import { gmLink } from './gms.js';
-import { teamVars, pennant, playerCell, teamCell, teamLogo, standings, progressNote, seasonClubs, streakOf, tabbedStats, tiles, gameWhen, notFound, keepWords, confBadge, gmStack } from './ui.js';
+import { teamVars, pennant, playerCell, teamCell, teamLogo, standings, progressNote, seasonClubs, streakOf, tabbedStats, tiles, gameWhen, notFound, keepWords, confBadge, gmStack, groupByGate, gameHref } from './ui.js';
 
 export function teamsView(ctx) {
   const { model, season } = ctx;
@@ -103,7 +104,7 @@ export function teamView(ctx, id) {
           ${gmsOf(team).length ? html`<p class="teamhead__gm">${gmsOf(team).length > 1 ? 'General Managers' : 'General Manager'} ${gmStack(team, 'teamhead__gmname', gmLink)}</p>` : ''}
           ${before ? html`<p class="teamhead__gm">Previously <a class="teamhead__chip" href="#/team/${before.id}">${pennant(before)}${before.name}</a></p>` : ''}
           ${after ? html`<p class="teamhead__gm">Now <a class="teamhead__chip" href="#/team/${after.id}">${pennant(after)}${after.name}</a></p>` : ''}
-          ${teamHonors(model, id).map((h) => html`<p class="teamhead__honor"><a href="${h.href}">${h.label}</a></p>`)}
+          ${teamHonors(model, id).map((h) => gated(h.gate, html`<a href="${h.href}">${h.label}</a>`, 'p', 'teamhead__honor'))}
           ${team.blurb ? html`<p class="teamhead__blurb">${team.blurb}</p>` : ''}
         </div>
       </header>
@@ -145,12 +146,12 @@ export function teamView(ctx, id) {
             <h2 class="panel__tab"><span>Game Log</span></h2>
             <div class="tbl"><table class="st st--log">
               <thead><tr><th class="lead">Game</th><th class="lead">Opponent</th><th class="lead">Result</th><th></th></tr></thead>
-              <tbody>${results.map((r) => html`<tr class="${spoil(r.game.id)}" data-spoil="${r.game.id}">
+              ${groupByGate(results, (r) => gateOf(r.game)).map(({ gate, rows }) => gated(gate, rows.map((r) => html`<tr class="${spoil(r.game.id)}" data-spoil="${r.game.id}">
                 <td class="lead">${gameWhen(r.game)}</td>
                 <td class="lead"><span class="vs">${r.home ? 'vs' : 'at'}</span> ${teamCell(model.team(r.opp))}</td>
                 <td class="lead">${eye(r.game.id)} <span class="sp sp--wide">${r.game.notPlayed ? 'Not played' : html`<b class="res res--${r.res}">${r.res}</b> ${r.rf}-${r.ra}`}</span>${r.game.type === 'playoffs' ? html` <i class="tag">Playoffs</i>` : ''}</td>
-                <td><a href="#/game/${r.game.id}">Box score</a></td>
-              </tr>`)}</tbody>
+                <td><a href="${gameHref(r.game)}">Box score</a></td>
+              </tr>`), 'tbody'))}
             </table></div>
           </section>`
         : ''}

@@ -5,6 +5,7 @@ import { html, slug } from '../lib/html.js';
 import { markdown } from '../lib/markdown.js';
 import { teamVars, teamCell, notFound } from './ui.js';
 import { gmTeams, gmHonors, gmNames } from './transactions.js';
+import { gated } from './spoilers.js';
 
 export function gmView(ctx, id) {
   const { model, season } = ctx;
@@ -32,7 +33,7 @@ export function gmView(ctx, id) {
           <h1 class="bcard__name gm__name">${name}</h1>
           <p class="gm__role">General Manager</p>
           ${honors.length
-            ? html`<ul class="honors">${honors.map((h) => html`<li><a href="${h.href}"><b>${h.label}</b></a></li>`)}</ul>`
+            ? html`<ul class="honors">${honors.map((h) => gated(h.gate, html`<a href="${h.href}"><b>${h.label}</b></a>`, 'li'))}</ul>`
             : ''}
           <dl class="bcard__facts">${facts.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
         </div>

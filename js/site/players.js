@@ -1,8 +1,9 @@
 import { html } from '../lib/html.js';
 import { C, viewsFor } from '../lib/statdefs.js';
 import { positions, pitched } from '../lib/aggregate.js';
-import { mug, portrait, pennant, teamVars, teamCell, tabbedStats, tiles, gameWhen, notFound, pname } from './ui.js';
-import { spoil, eye } from './spoilers.js';
+import { mug, portrait, pennant, teamVars, teamCell, tabbedStats, tiles, gameWhen, notFound, pname, gameHref } from './ui.js';
+import { spoil, eye, gated } from './spoilers.js';
+import { gateOf } from '../lib/playoffs.js';
 import { pickOf, finishOf, teamByMoves, playerStory, seasonShort, ordinal, freeAgentAtEnd, FREE_AGENT, ringsFor } from './transactions.js';
 
 // Card colors for a season the player has no team in yet.
@@ -130,6 +131,8 @@ export function playerView(ctx, id) {
           bat: e.bat || {}, pit: e.pit || {}, tracked: shown.tracked,
           // The player's line for a game is hidden along with its score.
           spoilId: e.game.id, rowClass: spoil(e.game.id),
+          // A later playoff round's row appears once the games before it are uncovered.
+          gate: gateOf(e.game),
         };
       });
   // The result sits behind the game's eye like every other score on the site.
@@ -181,7 +184,7 @@ export function playerView(ctx, id) {
           ${rings.length
             ? html`<p class="rings">${rings.map((r) => {
                 const label = `${r.season.name} World Series ${r.won ? 'champion' : 'runner-up'}`;
-                return html`<span class="ring ring--${r.won ? 'gold' : 'silver'}" title="${label}" aria-label="${label}">${seasonShort(r.season).replace(/^S/, '')}</span>`;
+                return gated(r.gate, html`<span class="ring ring--${r.won ? 'gold' : 'silver'}" title="${label}" aria-label="${label}">${seasonShort(r.season).replace(/^S/, '')}</span>`);
               })}</p>`
             : ''}
           ${P.honors.length ? html`<ul class="honors">${P.honors.map((h) => html`<li><a href="#/awards"><b>${seasonShort(h.season)} ${h.title}</b>${h.detail ? html`<span>${h.detail}</span>` : ''}</a></li>`)}</ul>` : ''}
@@ -238,7 +241,7 @@ export function playerView(ctx, id) {
           hideGames: true,
           rows: logRows,
           lead: () => [
-            { id: 'date', label: 'Game', cell: (r) => html`<a href="#/game/${r.game.id}">${gameWhen(r.game, { month: 'short', day: 'numeric' }, !r.game.round)}</a>` },
+            { id: 'date', label: 'Game', cell: (r) => html`<a href="${gameHref(r.game)}">${gameWhen(r.game, { month: 'short', day: 'numeric' }, !r.game.round)}</a>` },
             { id: 'opp', label: 'Opp', cell: (r) => html`<span class="vs">${r.home ? 'vs' : 'at'}</span> ${pennant(r.opp)}` },
             { id: 'res', label: 'Result', cell: result },
           ],

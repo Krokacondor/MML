@@ -9,6 +9,7 @@ import { markdown } from '../lib/markdown.js';
 import { fmtIP } from '../lib/statdefs.js';
 import { loadLeague } from '../lib/load.js';
 import { GAME_TYPES, matchTeam, matchByPlayers, makeTeam, learnAliases, findSeries, swapSides, nextGameId, toStoredGame, serializeSeason, pretty, todayISO, isMii, STADIUMS, TIME_ICON, stadiumLabel, gmsOf, gmLabel } from '../lib/league-ops.js';
+import { playoffBracket, nextPlayoffGame, unneededSlots, seedsFromStandings, ROUND_LENGTHS, STAGES, STAGE_NAMES } from '../lib/playoffs.js';
 import { GitHubRepo, LocalRepo, updateJson } from './github.js';
 import { seal, unseal } from './vault.js';
 
@@ -45,6 +46,10 @@ async function work(btn, task) {
 const whenLive = () => (S.repo.live ? ' The public site updates in about a minute.' : ' Commit and push to publish it.');
 const options = (pairs, chosen) => pairs.map(([value, label]) => html`<option value="${value}" ${value === chosen ? 'selected' : ''}>${label}</option>`);
 const seasonOptions = (chosen) => options([...S.league.seasons].reverse().map((s) => [s.id, s.name]), chosen);
+// A season file's playoff bracket (see lib/playoffs.js), or null.
+const bracketOf = (file) => playoffBracket(file, { conferences: S.league.conferences || [], season: file.id });
+// The next game of the open playoff series between two teams, or null.
+const playoffSpot = (file, a, b) => nextPlayoffGame(bracketOf(file), a, b);
 
 // ---- Signing in ------------------------------------------------------------
 
@@ -142,6 +147,7 @@ const TABS = {
   lineups: ['Lineups', tabLineups],
   stadiums: ['Stadiums', tabStadiums],
   players: ['Players', tabPlayers],
+  playoffs: ['Playoffs', tabPlayoffs],
   league: ['League', tabLeague],
   logins: ['Logins', tabLogins],
 };
@@ -298,15 +304,32 @@ async function showPreview(el, { game, warnings }, known, played) {
     say('');
   };
   // Says which scheduled game this is, and fills in its week unless one was typed.
+  // With no regular game left between the two teams, their open playoff series
+  // decides: the game type, round, game number and home team come from it.
   const form = $('form', el);
   let typedWeek = false;
+  let typedType = false;
   const showSchedule = async () => {
-    const f = fields(form);
+    let f = fields(form);
     const teamName = (id) => S.teams.find((t) => t.id === id)?.name;
-    const series = f.away !== f.home ? findSeries(await seasonData(f.season), f.away, f.home, typedWeek && f.week) : null;
+    const file = await seasonData(f.season);
+    const differ = f.away !== f.home;
+    const series = differ && f.type !== 'playoffs' ? findSeries(file, f.away, f.home, typedWeek && f.week) : null;
+    const spot = differ && !series ? playoffSpot(file, f.away, f.home) : null;
+    if (spot && !typedType) form.elements.type.value = 'playoffs';
+    if (spot && !typedWeek) form.elements.week.value = '';
     if (series && !typedWeek) form.elements.week.value = series.week;
+    f = fields(form);
     const where = series && stadiumLabel(series);
     const fileStadium = (game.stadium || '').split(' - ')[0];
+    if (f.type === 'playoffs' && file.playoffs) {
+      const picked = spot?.stadium?.stadium;
+      $('[data-sched]', el).textContent = !spot
+        ? 'These two teams have no open playoff series, so this can\'t be saved as a playoff game. Check the teams.'
+        : `Playoffs: ${spot.series.round}, Game ${spot.n}, ${teamName(spot.away)} at ${teamName(spot.home)}${picked ? ` (${stadiumLabel(spot.stadium)})` : ''}. It is saved that way round, whatever order the file uses.`
+          + (picked && fileStadium && slug(fileStadium) !== slug(picked) ? ` The file says it was played at ${fileStadium}.` : '');
+      return;
+    }
     $('[data-sched]', el).textContent = !series
       ? (typedWeek ? 'These two teams don\'t play each other that week' : 'These two teams have no unplayed game on the schedule')
         + ', so the game is saved the way the file has it. Check the teams and week.'
@@ -315,6 +338,7 @@ async function showPreview(el, { game, warnings }, known, played) {
   };
   form.oninput = (e) => {
     if (e.target.name === 'week') typedWeek = Boolean(e.target.value);
+    if (e.target.name === 'type') typedType = true;
     showSchedule().catch((err) => say(err.message, 'bad'));
   };
   await showSchedule();
@@ -351,18 +375,42 @@ async function saveGame(parsed, f) {
   }, `Teams for ${parsed.away.name} and ${parsed.home.name}`);
 
   // Home and away come from the schedule (home only picks the stadium), not the file.
-  const series = findSeries(current, ids.away, ids.home, f.week);
-  const flip = series?.home === ids.away;
+  // A playoff game takes them from its series: the higher seed hosts games 1, 3 and 5.
+  const playoff = f.type === 'playoffs' && current.playoffs;
+  const spot = playoff ? playoffSpot(current, ids.away, ids.home) : null;
+  if (playoff && !spot) throw new Error('These two teams have no open playoff series. Check the teams.');
+  const series = playoff ? null : findSeries(current, ids.away, ids.home, f.week);
+  const flip = spot ? spot.home === ids.away : series?.home === ids.away;
   const [away, home] = flip ? [parsed.home, parsed.away] : [parsed.away, parsed.home];
   let saved;
+  let skipped = 0;
   await updateJson(S.repo, path, { id: f.season, name: meta.name, games: [] }, (season) => {
     season.id ||= f.season;
     season.games ||= [];
-    const game = toStoredGame(parsed, { id: nextGameId(season), date: f.date, week: f.week || series?.week, type: f.type, awayTeam: ids.away, homeTeam: ids.home });
+    // Checked again on the saved file, in case another game was saved meanwhile.
+    const at = playoff ? playoffSpot(season, ids.away, ids.home) : null;
+    if (playoff && (!at || at.series.key !== spot.series.key || at.n !== spot.n)) {
+      throw new Error('The bracket changed while this was open (another game was saved). Discard and upload the file again.');
+    }
+    let game = toStoredGame(parsed, { id: nextGameId(season), date: f.date, week: playoff ? null : f.week || series?.week, type: f.type, awayTeam: ids.away, homeTeam: ids.home });
+    if (at) {
+      const { id, date, type, ...rest } = game;
+      game = { id, date, type, round: at.series.round, n: at.n, ...rest };
+      // A "not played" slot left over from a deleted game makes way for the real one.
+      season.games = season.games.filter((g) => !(g.notPlayed && g.type === 'playoffs' && g.round === at.series.round && g.n === at.n));
+    }
     saved = flip ? swapSides(game) : game;
     season.games.push(saved);
-  }, `Add game: ${away.name} ${away.score}, ${home.name} ${home.score}`, serializeSeason);
-  return `Saved as game ${saved.id}.${whenLive()}`;
+    // A series just won: the games it never needed are saved as "not played",
+    // so every series lists all its games and nobody can tell how long it went.
+    if (at) {
+      for (const x of unneededSlots(bracketOf(season), at.series.key)) {
+        season.games.push({ id: nextGameId(season), date: f.date, type: 'playoffs', round: x.round, n: x.n, notPlayed: true, away: { team: x.away, score: null, line: [] }, home: { team: x.home, score: null, line: [] } });
+        skipped++;
+      }
+    }
+  }, `Add game: ${away.name} ${away.score}, ${home.name} ${home.score}${spot ? ` (${spot.series.round}, Game ${spot.n})` : ''}`, serializeSeason);
+  return `Saved as game ${saved.id}${spot ? ` (${spot.series.round}, Game ${spot.n})` : ''}.${skipped ? ` The series is over, so ${skipped === 1 ? 'its last game is' : `its last ${skipped} games are`} listed as not played.` : ''}${whenLive()}`;
 }
 
 // A season's players by team (Map of team id -> Set of slugs), for telling which
@@ -398,7 +446,7 @@ async function tabGames(el) {
               <td><input type="date" value="${g.date}" data-date></td>
               <td><input type="number" min="1" max="99" value="${g.week || ''}" data-week></td>
               <td><select data-type>${options(Object.entries(GAME_TYPES), g.type || 'regular')}</select></td>
-              <td>${g.notPlayed ? `${teamName(g.away.team)} at ${teamName(g.home.team)}, not played` : `${teamName(g.away.team)} ${g.away.score}, ${teamName(g.home.team)} ${g.home.score}`}</td>
+              <td>${g.round ? `${g.round}, Game ${g.n}: ` : ''}${g.notPlayed ? `${teamName(g.away.team)} at ${teamName(g.home.team)}, not played` : `${teamName(g.away.team)} ${g.away.score}, ${teamName(g.home.team)} ${g.home.score}`}</td>
               <td><button type="button" data-save>Save changes</button> <button type="button" class="danger" data-del>Delete</button></td>
             </tr>`)}</tbody>
           </table>`
@@ -992,12 +1040,23 @@ async function tabStadiums(el) {
   const canSet = (s) => isAdmin() || !own.length || own.includes(s.home);
   const valueOf = (s) => (s.stadium ? `${s.stadium}|${s.time || ''}` : '');
   const choices = [['', 'Not chosen yet'], ...STADIUMS.flatMap(([n, times]) => times.map((t) => [`${n}|${t}`, `${n} ${TIME_ICON[t]}`]))];
-  // Start on the first week with a game still missing its stadium.
-  let week = (season.schedule?.find((w) => w.series.some((s) => !s.stadium)) || season.schedule?.[0])?.week;
+  // Start on the playoffs once there is a bracket, else on the first week with
+  // a game still missing its stadium.
+  const PO = 'playoffs';
+  let week = season.playoffs ? PO : (season.schedule?.find((w) => w.series.some((s) => !s.stadium)) || season.schedule?.[0])?.week;
   const thisWeek = () => season.schedule.find((w) => w.week === week);
+  // Playoff games still to be played whose home team is known: [{ slot, series, label }].
+  const playoffGames = () => {
+    const b = bracketOf(season);
+    if (!b) return [];
+    return b.series.filter((x) => !x.done).flatMap((x) => x.slots
+      .filter((slot) => slot.home && !x.games.some((g) => g.n === slot.n && !g.notPlayed))
+      .map((slot) => ({ ...slot, series: x, label: `${x.round}, Game ${slot.n}` })));
+  };
 
   // Grays out each stadium another game this week already has, day or night.
   const lockTaken = () => {
+    if (week === PO) return;
     const games = thisWeek().series;
     const taken = games.map((s, i) => ($(`[name="g${i}"]`, el)?.value ?? valueOf(s)).split('|')[0]);
     games.forEach((s, i) => {
@@ -1007,17 +1066,35 @@ async function tabStadiums(el) {
     });
   };
 
+  const weekChoices = () => [...(season.schedule || []).map((w) => [String(w.week), `Week ${w.week}`]), ...(season.playoffs ? [[PO, 'Playoffs']] : [])];
   const draw = () => {
     if (!week) {
       el.innerHTML = html`<h2>Stadiums</h2>
         <p class="hint">${meta.name} has no schedule yet.</p>`;
       return;
     }
+    if (week === PO) {
+      const list = playoffGames();
+      el.innerHTML = html`
+        <h2>Stadiums</h2>
+        <p class="hint">${meta.name} playoffs: the home team picks the stadium for each of its home games. The higher seed is home in games 1, 3 and 5. ${TIME_ICON.day} is day and ${TIME_ICON.night} is night. A game shows here once its home team is known.</p>
+        <form class="card" data-stadiums>
+          <label>Week<select name="week">${options(weekChoices(), PO)}</select></label>
+          ${list.length
+            ? html`<ol class="venues">${list.map((g) => html`<li>
+                <span><b>${g.label}</b> ${g.away ? name(g.away) : 'Wild Card Winner'} @ ${name(g.home)}</span>
+                ${canSet(g) ? html`<select name="p:${g.slot}">${options(choices, g.stadium ? `${g.stadium.stadium}|${g.stadium.time || ''}` : '')}</select>` : html`<span>${(g.stadium && stadiumLabel(g.stadium)) || 'Not chosen yet'}</span>`}
+              </li>`)}</ol>
+              <button class="btn">Save stadiums</button>`
+            : html`<p class="hint">No playoff games are waiting for a stadium.</p>`}
+        </form>`;
+      return;
+    }
     el.innerHTML = html`
       <h2>Stadiums</h2>
       <p class="hint">${meta.name}: the home team picks the stadium the week of the game. ${TIME_ICON.day} is day and ${TIME_ICON.night} is night. Each stadium can be used once a week, day or night.</p>
       <form class="card" data-stadiums>
-        <label>Week<select name="week">${options(season.schedule.map((w) => [String(w.week), `Week ${w.week}`]), String(week))}</select></label>
+        <label>Week<select name="week">${options(weekChoices(), String(week))}</select></label>
         <ol class="venues">${thisWeek().series.map((s, i) => html`<li>
           <span><b>Game ${i + 1}</b> ${name(s.teams[0])} @ ${name(s.teams[1])}</span>
           ${canSet(s) ? html`<select name="g${i}">${options(choices, valueOf(s))}</select>` : html`<span>${stadiumLabel(s) || 'Not chosen yet'}</span>`}
@@ -1029,7 +1106,7 @@ async function tabStadiums(el) {
 
   el.onchange = (e) => {
     if (e.target.matches('[name="week"]')) {
-      week = Number(e.target.value);
+      week = e.target.value === PO ? PO : Number(e.target.value);
       draw();
     } else if (e.target.matches('[name^="g"]')) {
       lockTaken();
@@ -1038,6 +1115,24 @@ async function tabStadiums(el) {
   el.onsubmit = (e) => {
     e.preventDefault();
     const f = fields(e.target);
+    if (week === PO) {
+      work(e.submitter, async () => {
+        const want = playoffGames().filter(canSet).map((g) => [g.slot, f[`p:${g.slot}`] || '']);
+        season = await updateJson(S.repo, path, { id: sid, name: meta.name, games: [] }, (file) => {
+          if (!file.playoffs) throw new Error(`${meta.name} has no playoff bracket.`);
+          const picks = (file.playoffs.stadiums ||= {});
+          for (const [slot, value] of want) {
+            const [stadium, time] = value.split('|');
+            if (stadium) picks[slot] = { stadium, time };
+            else delete picks[slot];
+          }
+          if (!Object.keys(picks).length) delete file.playoffs.stadiums;
+        }, `Stadiums: Playoffs (saved by ${S.who})`, serializeSeason);
+        draw();
+        return `Playoff stadiums saved.${whenLive()}`;
+      });
+      return;
+    }
     work(e.submitter, async () => {
       // Each game's choice, by its home team, so a reordered file still lines up.
       const want = thisWeek().series.filter(canSet).map((s) => [s.home, f[`g${thisWeek().series.indexOf(s)}`] || '']);
@@ -1059,6 +1154,79 @@ async function tabStadiums(el) {
       }, `Stadiums: Week ${week} (saved by ${S.who})`, serializeSeason);
       draw();
       return `Week ${week} stadiums saved.${whenLive()}`;
+    });
+  };
+  draw();
+}
+
+// ---- Playoffs --------------------------------------------------------------
+
+// The current season's bracket: three seeds per conference and each round's
+// length. Uploads then file playoff games into it by themselves.
+async function tabPlayoffs(el) {
+  const sid = S.league.currentSeason;
+  const meta = S.league.seasons.find((s) => s.id === sid) || { id: sid, name: sid };
+  const path = `data/seasons/${sid}.json`;
+  let season = await readJson(path, { games: [] });
+  const confs = S.league.conferences || [];
+  const name = (id) => S.teams.find((t) => t.id === id)?.name || id;
+  // A team with "seasons" plays only in those; one without, in the current season.
+  const clubs = S.teams.filter((t) => (t.seasons ? t.seasons.includes(sid) : true));
+  const standing = () => seedsFromStandings(clubs, confs, season.games || [], 99);
+
+  const draw = () => {
+    const order = standing();
+    const seeds = season.playoffs?.seeds || {};
+    const len = { ...ROUND_LENGTHS, ...(season.playoffs?.rounds || {}) };
+    const played = (season.games || []).some((g) => g.type === 'playoffs');
+    el.innerHTML = html`
+      <h2>Playoffs</h2>
+      <p class="hint">${meta.name}: in each conference the 2 and 3 seeds play the Wild Card, its winner meets the 1 seed in the Conference Championship, and the two champions meet in the World Series. The higher seed is home in games 1, 3 and 5. Once the seeds are saved, uploading a game between two teams with an open series files it in the bracket by itself.</p>
+      <form class="card" data-playoffs>
+        <div class="cols">${confs.map((c) => {
+          const teams = clubs.filter((t) => t.conference === c.id);
+          return html`<fieldset class="card">
+            <legend>${c.name}</legend>
+            ${[0, 1, 2].map((i) => html`<label>${i + 1} seed<select name="${c.id}:${i}">${options([['', 'Choose a team'], ...teams.map((t) => [t.id, t.name])], seeds[c.id]?.[i] || '')}</select></label>`)}
+            <p class="hint">Standings (ties by head-to-head, then run differential): ${(order[c.id] || []).map(name).join(', ')}</p>
+          </fieldset>`;
+        })}</div>
+        <div class="grid">${STAGES.map((st) => html`<label>${STAGE_NAMES[st]}: best of<input type="number" name="len:${st}" min="1" max="9" step="2" value="${len[st]}"></label>`)}</div>
+        ${played ? html`<p class="hint">Playoff games are already saved. Changing seeds or lengths now moves them around the bracket, so only fix a mistake here.</p>` : ''}
+        <div class="row">
+          <button class="btn">Save playoffs</button>
+          <button type="button" class="btn btn--plain" data-fill>Fill seeds from the standings</button>
+        </div>
+      </form>`;
+  };
+
+  el.onclick = (e) => {
+    if (!e.target.matches('[data-fill]')) return;
+    const order = standing();
+    for (const c of confs) [0, 1, 2].forEach((i) => {
+      const box = $(`[name="${c.id}:${i}"]`, el);
+      if (box) box.value = order[c.id]?.[i] || '';
+    });
+    say('Seeds filled in from the standings. Save to keep them.');
+  };
+  el.onsubmit = (e) => {
+    e.preventDefault();
+    const f = fields(e.target);
+    work(e.submitter, async () => {
+      const seeds = {};
+      for (const c of confs) {
+        const picks = [0, 1, 2].map((i) => f[`${c.id}:${i}`]);
+        if (picks.some((x) => !x)) throw new Error(`Choose all three ${c.name} seeds.`);
+        if (new Set(picks).size < 3) throw new Error(`A team is picked twice in the ${c.name}.`);
+        seeds[c.id] = picks;
+      }
+      const rounds = Object.fromEntries(STAGES.map((st) => [st, Number(f[`len:${st}`])]));
+      for (const st of STAGES) if (!(rounds[st] >= 1 && rounds[st] % 2 === 1)) throw new Error(`${STAGE_NAMES[st]}: the number of games must be odd (1, 3, 5, 7...).`);
+      season = await updateJson(S.repo, path, { id: sid, name: meta.name, games: [] }, (file) => {
+        file.playoffs = { ...file.playoffs, seeds, rounds };
+      }, `Playoffs: seeds and rounds (saved by ${S.who})`, serializeSeason);
+      draw();
+      return `Playoffs saved.${whenLive()}`;
     });
   };
   draw();

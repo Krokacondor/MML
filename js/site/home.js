@@ -4,6 +4,7 @@ import { isQualified, pitched, teamsIn } from '../lib/aggregate.js';
 import { mug, portrait, pennant, teamVars, standings, scoreCard, clip, seasonClubs, pname } from './ui.js';
 import { awardCards } from './awards.js';
 import { draftOrderList } from './draft.js';
+import { bracketBoard } from './playoffs.js';
 
 // The top players in one category, best first.
 function topPlayers(ctx, cat, count) {
@@ -68,6 +69,14 @@ export function home(ctx) {
           ? html`<h2 class="hero__stat" data-cat-name>${cats[0].name}</h2><div data-leaders>${leaderBoard(sctx, cats[0])}</div>`
           : html`<p class="empty empty--hero">No stats yet. Come back later!</p>`}
       </section>
+
+      ${season.bracket
+        ? html`<section class="panel panel--bracket">
+            <h2 class="panel__tab"><span>Playoffs</span></h2>
+            ${bracketBoard(ctx)}
+            <p class="more"><a href="#/playoffs">Every playoff game</a></p>
+          </section>`
+        : ''}
 
       ${season.reg.hasResults || season.post.hasResults
         ? html`<div class="split">

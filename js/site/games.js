@@ -2,8 +2,10 @@ import { html, slug } from '../lib/html.js';
 import { BAT_KEYS, viewsFor, colsFor } from '../lib/statdefs.js';
 import { scheduleProgress, startingPosition } from '../lib/aggregate.js';
 import { stadiumLabel } from '../lib/league-ops.js';
-import { teamVars, pennant, playerCell, teamCell, lineScore, scoreCard, tabbedStats, renderTable, fmtDate, notFound, runs, finalWord, confBadge, useMiiColors } from './ui.js';
-import { spoil, eye } from './spoilers.js';
+import { coverIds } from '../lib/playoffs.js';
+import { teamVars, pennant, playerCell, teamCell, lineScore, scoreCard, tabbedStats, renderTable, fmtDate, notFound, runs, finalWord, confBadge, useMiiColors, teamOrTbd, TBD } from './ui.js';
+import { spoil, eye, seat } from './spoilers.js';
+import { playoffRounds, bracketGame } from './playoffs.js';
 
 // The games played between two teams in one scheduled week.
 export const seriesGames = (season, week, teams) =>
@@ -36,7 +38,9 @@ export function gamesView(ctx) {
 
   // Everything not tied to the schedule: newest first, by week when games carry
   // one, otherwise by date. Playoff rounds come after the schedule, in game order.
-  const rest = season.games.filter((x) => !listed.has(x));
+  // A season with a bracket shows its playoffs as series, first on the page.
+  const bracket = season.bracket;
+  const rest = season.games.filter((x) => !listed.has(x) && !(bracket && x.type === 'playoffs'));
   const isRound = (g) => g.type === 'playoffs' && !g.date;
   const group = (games, keyOf) => {
     const groups = new Map();
@@ -65,6 +69,7 @@ export function gamesView(ctx) {
       ${season.games.length
         ? html`<p class="spoilnote">Scores are hidden. ${eye(season.games.map((g) => g.id), 'every score')} <span>Every score</span></p>`
         : ''}
+      ${bracket ? html`${playoffRounds(ctx)}<p class="more"><a href="#/playoffs">Playoff bracket</a></p>` : ''}
       ${loose}${weeks}${rounds}`,
   };
 }
@@ -77,19 +82,28 @@ const total = (rows, keys) => {
 
 export function gameView(ctx, id) {
   const { model } = ctx;
-  const game = model.seasons.flatMap((s) => s.games).find((g) => g.id === id);
+  // A bracket game can be asked for by its spot ("s3-mk-cc-2"), played or not.
+  const spot = bracketGame(model, id);
+  const game = spot?.game || model.seasons.flatMap((s) => s.games).find((g) => g.id === id);
   if (!game) return notFound('That game');
-  const season = model.seasons.find((s) => s.games.includes(game));
+  const season = spot?.season || model.seasons.find((s) => s.games.includes(game));
+  // In the bracket, nothing outside the cover may differ between a game that
+  // was played, one never needed and one still to come.
+  const inBracket = Boolean(game.slotId);
+  const ids = coverIds(game);
   // Miis in the box score wear the colors of the game's season, whichever season is picked.
   useMiiColors(model, season);
   const sides = [['a', game.away, game.home], ['h', game.home, game.away]];
-  const teamOf = { a: model.team(game.away.team), h: model.team(game.home.team) };
-  const head = (side, other) => {
-    const team = model.team(side.team);
-    return html`<a class="matchup__team ${side.score > other.score ? 'is-win' : ''}" href="#/team/${team.id}" style="${teamVars(team)}">
-      <span class="matchup__abbr">${team.abbr}</span><span class="matchup__name">${team.name}</span><b class="sp">${runs(side)}</b>
-    </a>`;
+  const teamOf = { a: teamOrTbd(model, game.away.team), h: teamOrTbd(model, game.home.team) };
+  const head = (side, other, key) => {
+    const team = teamOrTbd(model, side.team);
+    const mask = game.mask?.[key] || TBD.name;
+    const masked = html`<span class="matchup__team" style="${teamVars(TBD)}"><span class="matchup__abbr">?</span><span class="matchup__name">${mask}</span><b class="sp">${runs(side, game)}</b></span>`;
+    return seat(game.gate?.[key], team.tbd ? masked : html`<a class="matchup__team ${side.score > other.score ? 'is-win' : ''}" href="#/team/${team.id}" style="${teamVars(team)}">
+      <span class="matchup__abbr">${team.abbr}</span><span class="matchup__name">${team.name}</span><b class="sp">${runs(side, game)}</b>
+    </a>`, masked);
   };
+  const tabName = (key, team) => seat(game.gate?.[key], team.tbd ? game.mask?.[key] || team.name : team.name, game.mask?.[key] || team.name);
   const settings = Object.entries(game.settings || {});
   // A season recorded as totals only shows the stats it kept, and has no positions.
   const tracked = season.tracked;
@@ -97,33 +111,40 @@ export function gameView(ctx, id) {
   const unknownInning = [game.away, game.home].some((s) => (s.line || []).some((v) => v == null));
 
   return {
-    title: `${teamOf.a.name} at ${teamOf.h.name}`,
+    // A bracket game's tab title names its spot, not teams that may still be covered.
+    title: inBracket ? `${game.round}, Game ${game.n}` : `${teamOf.a.name} at ${teamOf.h.name}`,
     // Everything that gives the result away sits inside one spoiler block.
-    html: html`<div class="${spoil(game.id)}" data-spoil="${game.id}">
+    html: html`<div class="${spoil(ids)}" data-spoil="${ids.join(' ')}">
       <header class="matchup">
-        ${head(game.away, game.home)}
+        ${head(game.away, game.home, 'away')}
         <span class="matchup__at">at</span>
-        ${head(game.home, game.away)}
+        ${head(game.home, game.away, 'home')}
       </header>
       <p class="gamemeta">
-        ${eye(game.id)}<b>${finalWord(game)}</b> ${fmtDate(game.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+        ${eye(ids)}<b>${finalWord(game)}</b> ${inBracket ? html`<span class="only-shown">${fmtDate(game.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span>` : fmtDate(game.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
         <span>${season.name}${game.type === 'playoffs' ? `, Playoffs${game.round ? `, ${game.round}` : ''}` : ''}${game.week ? `, Week ${game.week}` : ''}${game.n ? `, Game ${game.n}` : ''}</span>
         ${game.stadium ? html`<span class="${game.type === 'playoffs' ? 'only-shown' : ''}">${game.stadium}</span>` : ''}
-        ${settings.map(([k, v]) => html`<span>${k}: ${v}</span>`)}
+        ${settings.map(([k, v]) => html`<span class="${inBracket ? 'only-shown' : ''}">${k}: ${v}</span>`)}
       </p>
       ${lineScore(game, model)}
       ${unknownInning ? html`<p class="note">An inning marked ? is one the league has no record of.</p>` : ''}
-      ${hasBox
-        ? html`${sides.map(
-            ([t]) => html`<section class="panel">
-              <h2 class="panel__tab" style="${teamVars(teamOf[t])}"><span>${teamOf[t].name}</span></h2>
-              <div class="sp-box" data-box="${t}"></div>
-            </section>`,
-          )}
-          <section class="panel"><h2 class="panel__tab"><span>Pitching</span></h2><div class="sp-box" data-pitching></div></section>`
-        : html`<div class="sp-box"><p class="empty">${game.notPlayed
-            ? 'This game was not needed.'
-            : 'No box score for this game.'}</p></div>`}
+      ${(() => {
+        const box = hasBox
+          ? html`${sides.map(
+              ([t]) => html`<section class="panel">
+                <h2 class="panel__tab" style="${inBracket ? '' : teamVars(teamOf[t])}"><span>${tabName(t === 'a' ? 'away' : 'home', teamOf[t])}</span></h2>
+                <div class="sp-box" data-box="${t}"></div>
+              </section>`,
+            )}
+            <section class="panel"><h2 class="panel__tab"><span>Pitching</span></h2><div class="sp-box" data-pitching></div></section>`
+          : html`<div class="sp-box"><p class="empty">${game.upcoming
+              ? 'This game has not been played yet.'
+              : game.notPlayed
+                ? 'This game was not needed.'
+                : 'No box score for this game.'}</p></div>`;
+        // In the bracket, a covered game always shows the same single note.
+        return inBracket ? html`<div class="sp-box sp-box--all">${box}</div>` : box;
+      })()}
     </div>`,
     mount(root) {
       if (!hasBox) return;

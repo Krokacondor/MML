@@ -3,7 +3,8 @@
 
 import { html } from '../lib/html.js';
 import { loadLeague } from '../lib/load.js';
-import { pennant, notFound, useMiiColors, useNameFonts } from './ui.js';
+import { coverIds } from '../lib/playoffs.js';
+import { pennant, maskPennant, gameHref, notFound, useMiiColors, useNameFonts } from './ui.js';
 import { home } from './home.js';
 import { teamsView, teamView } from './teams.js';
 import { playersView, playerView } from './players.js';
@@ -14,7 +15,8 @@ import { feedView, feedName } from './feed.js';
 import { gmView } from './gms.js';
 import { awardsView } from './awards.js';
 import { draftView } from './draft.js';
-import { spoil, watchSpoilers } from './spoilers.js';
+import { playoffsView } from './playoffs.js';
+import { spoil, seat, watchSpoilers } from './spoilers.js';
 import { watchTheme } from './theme.js';
 
 const ROUTES = [
@@ -26,6 +28,7 @@ const ROUTES = [
   [/^\/stats$/, statsView, 'stats'],
   [/^\/games$/, gamesView, 'games'],
   [/^\/game\/([^/]+)$/, gameView, 'games'],
+  [/^\/playoffs$/, playoffsView, 'playoffs'],
   [/^\/(?:awards|allstars)$/, awardsView, 'awards'],
   [/^\/draft$/, draftView, 'draft'],
   [/^\/news$/, newsView, 'news'],
@@ -56,8 +59,16 @@ function drawTicker() {
   const games = [...currentSeason().games].reverse().slice(0, 10);
   const el = $('[data-ticker]');
   el.hidden = !games.length;
-  const side = (s, other) => html`<span class="${s.score > other.score ? 'is-win' : ''}">${pennant(model.team(s.team))}<i class="sp">${s.score ?? 'X'}</i></span>`;
-  el.innerHTML = html`<div class="ticker__in"><b>Final</b>${games.map((g) => html`<a class="${spoil(g.id)}" data-spoil="${g.id}" href="#/game/${g.id}">${side(g.away, g.home)}${side(g.home, g.away)}</a>`)}</div>`;
+  // A playoff team decided by a game still covered shows as "?".
+  const side = (g, key) => {
+    const [s, other] = key === 'away' ? [g.away, g.home] : [g.home, g.away];
+    const mask = maskPennant(g.mask?.[key] || 'To be decided');
+    return html`<span class="${s.score > other.score ? 'is-win' : ''}">${seat(g.gate?.[key], s.team ? pennant(model.team(s.team)) : mask, mask)}<i class="sp">${s.score ?? 'X'}</i></span>`;
+  };
+  el.innerHTML = html`<div class="ticker__in"><b>Final</b>${games.map((g) => {
+    const ids = coverIds(g);
+    return html`<a class="${spoil(ids)}" data-spoil="${ids.join(' ')}" href="${gameHref(g)}">${side(g, 'away')}${side(g, 'home')}</a>`;
+  })}</div>`;
 }
 
 function route() {
@@ -120,6 +131,7 @@ async function boot() {
     route();
   };
   $('[data-nav="awards"]').hidden = !seasons.some((s) => s.allStars || s.awards.length);
+  $('[data-nav="playoffs"]').hidden = !seasons.some((s) => s.bracket || s.games.some((g) => g.type === 'playoffs'));
   $('[data-nav="draft"]').hidden = !seasons.some((s) => s.draft.length || s.draftOrder.length);
   $('[data-feed-name]').textContent = feedName(league);
 
